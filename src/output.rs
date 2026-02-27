@@ -4,14 +4,30 @@ pub fn print_pr_checks(pr_number: u64, sha: &str, checks: &[Check]) {
     print!("{}", format_pr_checks(pr_number, sha, checks));
 }
 
+pub fn print_sha_checks(repo: &str, sha: &str, checks: &[Check]) {
+    print!("{}", format_sha_checks(repo, sha, checks));
+}
+
 fn format_pr_checks(pr_number: u64, sha: &str, checks: &[Check]) -> String {
     let short_sha = &sha[..sha.len().min(7)];
     let mut out = String::new();
     out.push_str(&format!("PR #{} (sha: {})\n\n", pr_number, short_sha));
+    append_checks_block(&mut out, checks);
+    out
+}
 
+fn format_sha_checks(repo: &str, sha: &str, checks: &[Check]) -> String {
+    let short_sha = &sha[..sha.len().min(7)];
+    let mut out = String::new();
+    out.push_str(&format!("{} (sha: {})\n\n", repo, short_sha));
+    append_checks_block(&mut out, checks);
+    out
+}
+
+fn append_checks_block(out: &mut String, checks: &[Check]) {
     if checks.is_empty() {
         out.push_str("  (no checks found)\n");
-        return out;
+        return;
     }
 
     for check in checks {
@@ -45,10 +61,12 @@ fn format_pr_checks(pr_number: u64, sha: &str, checks: &[Check]) -> String {
 
     let successful_links: Vec<(&str, &str)> = checks
         .iter()
-        .filter_map(|check| match (&check.conclusion, check.details_url.as_deref()) {
-            (Some(Conclusion::Success), Some(url)) => Some((check.name.as_str(), url)),
-            _ => None,
-        })
+        .filter_map(
+            |check| match (&check.conclusion, check.details_url.as_deref()) {
+                (Some(Conclusion::Success), Some(url)) => Some((check.name.as_str(), url)),
+                _ => None,
+            },
+        )
         .collect();
 
     if !successful_links.is_empty() {
@@ -58,8 +76,6 @@ fn format_pr_checks(pr_number: u64, sha: &str, checks: &[Check]) -> String {
             out.push_str(&format!("  - {}: {}\n", name, url));
         }
     }
-
-    out
 }
 
 fn status_icon(check: &Check) -> char {

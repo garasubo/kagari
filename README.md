@@ -12,10 +12,20 @@ cargo install --path .
 
 ```bash
 # PRのCI状態を表示
-GITHUB_TOKEN=<token> kagari check-pr <owner>/<repo> <pr_number>
+GITHUB_TOKEN=<token> kagari watch-pr [owner/repo] <pr_number>
+
+# SHAのCI状態を表示
+GITHUB_TOKEN=<token> kagari watch-sha [owner/repo] <sha>
 
 # 例
-GITHUB_TOKEN=ghp_xxx kagari check-pr octocat/Hello-World 42
+GITHUB_TOKEN=ghp_xxx kagari watch-pr octocat/Hello-World 42
+```
+
+`owner/repo` は省略可能です。省略時は `./.kagari.toml` の `github.repository` を参照します。
+
+```toml
+[github]
+repository = "octocat/Hello-World"
 ```
 
 ## 必要な GitHub トークン
