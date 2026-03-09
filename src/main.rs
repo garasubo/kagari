@@ -5,10 +5,16 @@ mod output;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use tokio::time::{Duration, sleep};
 
 use cli::{Cli, Command};
 use config::resolve_repository;
-use github::{api::GitHubClient, checks::normalize_check_runs};
+use github::{
+    api::GitHubClient,
+    checks::{Check, CheckStatus, normalize_check_runs},
+};
+
+const WATCH_PR_POLL_INTERVAL_SECS: u64 = 10;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -43,18 +49,30 @@ async fn run_watch_pr(
 
     let client = GitHubClient::new(token)?;
 
-    let pr = client
-        .get_pull_request(owner, repo_name, pr_number)
-        .await
-        .with_context(|| format!("failed to fetch PR #{}", pr_number))?;
+    loop {
+        let pr = client
+            .get_pull_request(owner, repo_name, pr_number)
+            .await
+            .with_context(|| format!("failed to fetch PR #{}", pr_number))?;
 
-    let check_runs_resp = client
-        .get_check_runs(owner, repo_name, &pr.head.sha)
-        .await
-        .with_context(|| format!("failed to fetch check-runs for sha {}", pr.head.sha))?;
+        let check_runs_resp = client
+            .get_check_runs(owner, repo_name, &pr.head.sha)
+            .await
+            .with_context(|| format!("failed to fetch check-runs for sha {}", pr.head.sha))?;
 
-    let checks = normalize_check_runs(&check_runs_resp.check_runs);
-    output::print_pr_checks(pr_number, &pr.head.sha, &checks);
+        let checks = normalize_check_runs(&check_runs_resp.check_runs);
+        output::print_pr_checks(pr_number, &pr.head.sha, &checks);
+
+        if !has_running_checks(&checks) {
+            break;
+        }
+
+        println!(
+            "Some CI jobs are still running. Waiting {}s before next check...\n",
+            WATCH_PR_POLL_INTERVAL_SECS
+        );
+        sleep(Duration::from_secs(WATCH_PR_POLL_INTERVAL_SECS)).await;
+    }
 
     Ok(())
 }
@@ -103,4 +121,10 @@ fn parse_watch_sha_args(args: &[String]) -> Result<(Option<&str>, &str)> {
         [repo, sha] => Ok((Some(repo.as_str()), sha.as_str())),
         _ => unreachable!("clap enforces 1..=2 args"),
     }
+}
+
+fn has_running_checks(checks: &[Check]) -> bool {
+    checks
+        .iter()
+        .any(|check| matches!(check.status, CheckStatus::Queued | CheckStatus::InProgress))
 }
