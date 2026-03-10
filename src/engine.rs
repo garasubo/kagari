@@ -10,6 +10,7 @@ use crate::github::{
 };
 use crate::output;
 use crate::state::RerunState;
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
 pub enum WatchTarget {
@@ -73,6 +74,9 @@ pub async fn run_watch(
         let rerun_targets = resolve_rerun_targets(client, owner, repo, &sha, &checks).await?;
 
         if rerun_targets.is_empty() {
+            if settings.fetch_logs {
+                fetch_and_print_failure_logs(client, owner, repo, &checks).await;
+            }
             output::print_give_up(
                 &display_name,
                 &sha,
@@ -86,12 +90,22 @@ pub async fn run_watch(
         for target in rerun_targets {
             let check = checks
                 .iter()
-                .find(|check| check.name == target.check_name && matches!(check.provider, Provider::Actions))
-                .with_context(|| format!("failed to map rerun target back to check '{}'", target.check_name))?;
+                .find(|check| {
+                    check.name == target.check_name && matches!(check.provider, Provider::Actions)
+                })
+                .with_context(|| {
+                    format!(
+                        "failed to map rerun target back to check '{}'",
+                        target.check_name
+                    )
+                })?;
 
             if state.total_reruns() >= settings.max_total_reruns
                 || state.reruns_for(check) >= settings.max_reruns_per_check
             {
+                if settings.fetch_logs {
+                    fetch_and_print_failure_logs(client, owner, repo, &checks).await;
+                }
                 output::print_give_up(
                     &display_name,
                     &sha,
@@ -109,7 +123,10 @@ pub async fn run_watch(
                     .rerun_failed_jobs(owner, repo, target.run_id)
                     .await
                     .with_context(|| {
-                        format!("failed to rerun failed jobs for workflow run {}", target.run_id)
+                        format!(
+                            "failed to rerun failed jobs for workflow run {}",
+                            target.run_id
+                        )
                     })?;
                 output::print_rerun_started(target.run_id, &target.check_name);
             }
@@ -118,6 +135,51 @@ pub async fn run_watch(
         }
 
         sleep(settings.poll).await;
+    }
+}
+
+async fn fetch_and_print_failure_logs(
+    client: &GitHubClient,
+    owner: &str,
+    repo: &str,
+    checks: &[Check],
+) {
+    // Collect unique run_ids from failed Actions checks
+    let run_ids: BTreeSet<u64> = checks
+        .iter()
+        .filter(|check| check.is_failure() && matches!(check.provider, Provider::Actions))
+        .filter_map(|check| extract_actions_run_id(check.details_url.as_deref()))
+        .collect();
+
+    for run_id in run_ids {
+        let jobs = match client.get_run_jobs(owner, repo, run_id).await {
+            Ok(resp) => resp.jobs,
+            Err(err) => {
+                eprintln!("warning: failed to fetch jobs for run {run_id}: {err:#}");
+                continue;
+            }
+        };
+
+        let failed_jobs = jobs.iter().filter(|job| {
+            matches!(
+                job.conclusion.as_deref(),
+                Some("failure") | Some("cancelled")
+            )
+        });
+
+        for job in failed_jobs {
+            let log = match client.get_job_logs(owner, repo, job.id).await {
+                Ok(log) => log,
+                Err(err) => {
+                    eprintln!(
+                        "warning: failed to fetch logs for job '{}': {err:#}",
+                        job.name
+                    );
+                    continue;
+                }
+            };
+            output::print_job_log(&job.name, &log);
+        }
     }
 }
 
@@ -156,7 +218,11 @@ async fn resolve_rerun_targets(
         .with_context(|| format!("failed to resolve workflow runs for sha {}", sha))?;
 
     for check_name in unresolved {
-        if let Some(run) = actions_runs.workflow_runs.iter().find(|run| run.name == check_name) {
+        if let Some(run) = actions_runs
+            .workflow_runs
+            .iter()
+            .find(|run| run.name == check_name)
+        {
             rerun_targets.push(RerunTarget {
                 run_id: run.id,
                 check_name,
@@ -211,7 +277,11 @@ mod tests {
         }
     }
 
-    fn sample_check_with_url(name: &str, conclusion: Conclusion, details_url: Option<&str>) -> Check {
+    fn sample_check_with_url(
+        name: &str,
+        conclusion: Conclusion,
+        details_url: Option<&str>,
+    ) -> Check {
         Check {
             details_url: details_url.map(ToString::to_string),
             ..sample_check(name, conclusion)
@@ -249,9 +319,21 @@ mod tests {
     fn collects_only_success_like_urls() {
         let urls = collect_check_urls(
             &[
-                sample_check_with_url("build", Conclusion::Success, Some("https://example.com/build")),
-                sample_check_with_url("lint", Conclusion::Skipped, Some("https://example.com/lint")),
-                sample_check_with_url("test", Conclusion::Failure, Some("https://example.com/test")),
+                sample_check_with_url(
+                    "build",
+                    Conclusion::Success,
+                    Some("https://example.com/build"),
+                ),
+                sample_check_with_url(
+                    "lint",
+                    Conclusion::Skipped,
+                    Some("https://example.com/lint"),
+                ),
+                sample_check_with_url(
+                    "test",
+                    Conclusion::Failure,
+                    Some("https://example.com/test"),
+                ),
                 sample_check_with_url("docs", Conclusion::Neutral, None),
             ],
             Check::is_success_like,
@@ -270,10 +352,22 @@ mod tests {
     fn collects_only_failure_urls() {
         let urls = collect_check_urls(
             &[
-                sample_check_with_url("build", Conclusion::Success, Some("https://example.com/build")),
-                sample_check_with_url("test", Conclusion::Failure, Some("https://example.com/test")),
+                sample_check_with_url(
+                    "build",
+                    Conclusion::Success,
+                    Some("https://example.com/build"),
+                ),
+                sample_check_with_url(
+                    "test",
+                    Conclusion::Failure,
+                    Some("https://example.com/test"),
+                ),
                 sample_check_with_url("lint", Conclusion::Cancelled, None),
-                sample_check_with_url("deploy", Conclusion::TimedOut, Some("https://example.com/deploy")),
+                sample_check_with_url(
+                    "deploy",
+                    Conclusion::TimedOut,
+                    Some("https://example.com/deploy"),
+                ),
             ],
             Check::is_failure,
         );

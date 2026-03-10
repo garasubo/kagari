@@ -34,6 +34,19 @@ pub struct CheckRun {
     pub completed_at: Option<DateTime<Utc>>,
 }
 
+/// Response from GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs
+#[derive(Debug, Deserialize)]
+pub struct JobsResponse {
+    pub jobs: Vec<Job>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Job {
+    pub id: u64,
+    pub name: String,
+    pub conclusion: Option<String>,
+}
+
 /// Response from GET /repos/{owner}/{repo}/actions/runs?head_sha={sha}
 #[derive(Debug, Deserialize)]
 pub struct ActionsRunsResponse {

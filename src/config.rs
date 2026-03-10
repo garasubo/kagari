@@ -16,6 +16,7 @@ pub struct WatchSettings {
     pub max_total_reruns: usize,
     pub poll: Duration,
     pub dry_run: bool,
+    pub fetch_logs: bool,
 }
 
 impl Default for WatchSettings {
@@ -25,6 +26,7 @@ impl Default for WatchSettings {
             max_total_reruns: DEFAULT_MAX_TOTAL_RERUNS,
             poll: Duration::from_secs(DEFAULT_POLL_SECS),
             dry_run: false,
+            fetch_logs: true,
         }
     }
 }
@@ -79,16 +81,25 @@ pub fn resolve_watch_settings(
     cli_max_total_reruns: Option<usize>,
     cli_poll_secs: Option<u64>,
     cli_dry_run: bool,
+    cli_no_fetch_logs: bool,
     config_path: Option<&str>,
 ) -> Result<WatchSettings> {
     let loaded = load_config(config_path)?;
     let config_watch = loaded.watch;
 
     let max_reruns_per_check = cli_max_reruns_per_check
-        .or_else(|| config_watch.as_ref().and_then(|watch| watch.max_reruns_per_check))
+        .or_else(|| {
+            config_watch
+                .as_ref()
+                .and_then(|watch| watch.max_reruns_per_check)
+        })
         .unwrap_or(DEFAULT_MAX_RERUNS_PER_CHECK);
     let max_total_reruns = cli_max_total_reruns
-        .or_else(|| config_watch.as_ref().and_then(|watch| watch.max_total_reruns))
+        .or_else(|| {
+            config_watch
+                .as_ref()
+                .and_then(|watch| watch.max_total_reruns)
+        })
         .unwrap_or(DEFAULT_MAX_TOTAL_RERUNS);
     let poll = match cli_poll_secs {
         Some(secs) => Duration::from_secs(secs),
@@ -113,6 +124,7 @@ pub fn resolve_watch_settings(
         max_total_reruns,
         poll,
         dry_run,
+        fetch_logs: !cli_no_fetch_logs,
     })
 }
 
@@ -151,7 +163,10 @@ fn load_config(config_path: Option<&str>) -> Result<ConfigFile> {
     load_config_with_default(config_path, PathBuf::from(DEFAULT_CONFIG_PATH))
 }
 
-fn load_config_with_default(config_path: Option<&str>, default_path: PathBuf) -> Result<ConfigFile> {
+fn load_config_with_default(
+    config_path: Option<&str>,
+    default_path: PathBuf,
+) -> Result<ConfigFile> {
     let path = match config_path {
         Some(path) => PathBuf::from(path),
         None => default_path,
@@ -275,7 +290,7 @@ dry_run = false
 "#,
         );
 
-        let settings = resolve_watch_settings(Some(2), None, Some(10), true, Some(&path))
+        let settings = resolve_watch_settings(Some(2), None, Some(10), true, false, Some(&path))
             .expect("should resolve");
 
         assert_eq!(settings.max_reruns_per_check, 2);
@@ -296,8 +311,8 @@ dry_run = true
 "#,
         );
 
-        let settings =
-            resolve_watch_settings(None, None, None, false, Some(&path)).expect("should resolve");
+        let settings = resolve_watch_settings(None, None, None, false, false, Some(&path))
+            .expect("should resolve");
 
         assert_eq!(settings.max_reruns_per_check, 4);
         assert_eq!(settings.max_total_reruns, 7);

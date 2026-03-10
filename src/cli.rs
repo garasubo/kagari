@@ -23,6 +23,10 @@ pub struct Cli {
     #[arg(long)]
     pub dry_run: bool,
 
+    /// Do not fetch and print failure logs when giving up
+    #[arg(long)]
+    pub no_fetch_logs: bool,
+
     #[command(subcommand)]
     pub command: Command,
 }

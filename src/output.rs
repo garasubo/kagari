@@ -49,6 +49,28 @@ pub fn print_give_up(
     print_link_section("failed CI links", failure_urls);
 }
 
+pub fn print_job_log(job_name: &str, log: &str) {
+    const MAX_LINES: usize = 100;
+    let lines: Vec<&str> = log.lines().collect();
+    let total = lines.len();
+    let shown = &lines[total.saturating_sub(MAX_LINES)..];
+
+    println!("--- job: {job_name} ---");
+    if total > MAX_LINES {
+        println!("[showing last {MAX_LINES} of {total} lines]");
+    }
+    for line in shown {
+        // Strip leading GitHub Actions timestamp prefix: "YYYY-MM-DDTHH:MM:SS.0000000Z "
+        // This prefix is exactly 29 characters, ending with a space.
+        let content = if line.len() > 29 && line.as_bytes()[28] == b'Z' {
+            &line[29..]
+        } else {
+            line
+        };
+        println!("{content}");
+    }
+}
+
 fn print_link_section(label: &str, urls: &[String]) {
     for line in format_link_section(label, urls) {
         println!("{line}");

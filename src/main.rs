@@ -33,6 +33,7 @@ async fn real_main() -> Result<ExitCode> {
         cli.max_total_reruns,
         cli.poll,
         cli.dry_run,
+        cli.no_fetch_logs,
         cli.config.as_deref(),
     )?;
 
