@@ -19,12 +19,20 @@ pub fn print_sha_change(target: &str, sha: &str) {
     println!("{target} now watching sha={}", short_sha(sha));
 }
 
-pub fn print_rerun_started(run_id: u64, check_name: &str) {
+pub fn print_rerun_started_actions(run_id: u64, check_name: &str) {
     println!("RERUN actions run_id={run_id} check=\"{check_name}\"");
 }
 
-pub fn print_rerun_planned(run_id: u64, check_name: &str) {
+pub fn print_rerun_planned_actions(run_id: u64, check_name: &str) {
     println!("DRY-RUN actions run_id={run_id} check=\"{check_name}\"");
+}
+
+pub fn print_rerun_started_circleci(workflow_id: &str, check_name: &str) {
+    println!("RERUN circleci workflow_id={workflow_id} check=\"{check_name}\"");
+}
+
+pub fn print_rerun_planned_circleci(workflow_id: &str, check_name: &str) {
+    println!("DRY-RUN circleci workflow_id={workflow_id} check=\"{check_name}\"");
 }
 
 pub fn print_green(target: &str, sha: &str) {
@@ -47,6 +55,13 @@ pub fn print_give_up(
         println!("failed checks: {}", failures.join(", "));
     }
     print_link_section("failed CI links", failure_urls);
+}
+
+pub fn print_circleci_step_log(job_name: &str, step_label: &str, log: &str) {
+    println!("--- job: {job_name} / step: {step_label} ---");
+    for line in log.lines() {
+        println!("{line}");
+    }
 }
 
 pub fn print_job_log(job_name: &str, log: &str) {

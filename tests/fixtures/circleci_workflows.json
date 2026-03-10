@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "id": "workflow-uuid-1",
+      "name": "build-and-test",
+      "status": "failed",
+      "pipeline_id": "pipeline-uuid-1",
+      "pipeline_number": 42
+    },
+    {
+      "id": "workflow-uuid-2",
+      "name": "deploy",
+      "status": "success",
+      "pipeline_id": "pipeline-uuid-1",
+      "pipeline_number": 42
+    }
+  ],
+  "next_page_token": null
+}

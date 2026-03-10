@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "id": "pipeline-uuid-1",
+      "number": 42,
+      "vcs": {
+        "revision": "0123456789abcdef0123456789abcdef01234567",
+        "branch": "main"
+      }
+    },
+    {
+      "id": "pipeline-uuid-2",
+      "number": 41,
+      "vcs": {
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": "feature-branch"
+      }
+    }
+  ],
+  "next_page_token": null
+}

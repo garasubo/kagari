@@ -1,0 +1,26 @@
+{
+  "items": [
+    {
+      "id": "job-uuid-1",
+      "name": "test",
+      "job_number": 100,
+      "status": "failed",
+      "type": "build"
+    },
+    {
+      "id": "job-uuid-2",
+      "name": "build",
+      "job_number": 99,
+      "status": "success",
+      "type": "build"
+    },
+    {
+      "id": null,
+      "name": "approve-deploy",
+      "job_number": null,
+      "status": "blocked",
+      "type": "approval"
+    }
+  ],
+  "next_page_token": null
+}

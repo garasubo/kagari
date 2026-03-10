@@ -1,0 +1,30 @@
+{
+  "steps": [
+    {
+      "name": "Checkout code",
+      "actions": [
+        {
+          "output_url": "https://s3.example.com/output/step1"
+        }
+      ]
+    },
+    {
+      "name": "Run tests",
+      "actions": [
+        {
+          "output_url": "https://s3.example.com/output/step2",
+          "failed": null
+        }
+      ]
+    },
+    {
+      "name": "Run tests 2",
+      "actions": [
+        {
+          "output_url": "https://s3.example.com/output/step3",
+          "failed": true
+        }
+      ]
+    }
+  ]
+}

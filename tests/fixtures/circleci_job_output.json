@@ -1,0 +1,10 @@
+[
+  {
+    "message": "====== Test output line 1\nTest output line 2\n",
+    "truncated": false
+  },
+  {
+    "message": "====== Step 2 output\nAll tests passed\n",
+    "truncated": false
+  }
+]

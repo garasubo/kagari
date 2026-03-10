@@ -42,10 +42,19 @@ dry_run = false
 
 `GITHUB_TOKEN` には、対象リポジトリの Actions / Checks を読み取りでき、Actions rerun を実行できる権限が必要です。`watch-pr` / `watch-sha` は GitHub check-runs を真実として扱います。
 
+## CircleCI
+
+`CIRCLECI_TOKEN` を設定すると CircleCI ジョブの自動 rerun にも対応します。
+
+```bash
+GITHUB_TOKEN=<token> CIRCLECI_TOKEN=<token> kagari watch-pr [owner/repo] <pr_number>
+```
+
+rerun 上限に達した場合や rerun 対象が見つからない場合、`--fetch-logs` オプションを指定していると失敗したジョブのログを取得して表示します。CircleCI の場合は **失敗したステップのみ**を対象とし、ステップのラベル（`name` または `bash_command`）を表示します。
+
 ## 現在のスコープ
 
-- GitHub Actions の `rerun-failed-jobs` のみ対応
-- CircleCI の自動 rerun には未対応
+- GitHub Actions および CircleCI の `rerun-failed-jobs` に対応
 - required checks の絞り込みは行わず、GitHub 上の check-runs 全体を監視
 
 ## 注意事項

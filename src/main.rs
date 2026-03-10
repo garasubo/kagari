@@ -1,3 +1,4 @@
+mod circleci;
 mod cli;
 mod config;
 mod engine;
@@ -12,6 +13,7 @@ use clap::Parser;
 
 use cli::{Cli, Command};
 use config::{resolve_repository, resolve_watch_settings};
+use circleci::api::CircleCiClient;
 use engine::{WatchTarget, run_watch};
 use github::api::GitHubClient;
 
@@ -41,6 +43,11 @@ async fn real_main() -> Result<ExitCode> {
         std::env::var("GITHUB_TOKEN").context("GITHUB_TOKEN environment variable not set")?;
     let client = GitHubClient::new(token)?;
 
+    let circleci_client = std::env::var("CIRCLECI_TOKEN")
+        .ok()
+        .map(CircleCiClient::new)
+        .transpose()?;
+
     match cli.command {
         Command::WatchPr { args } => {
             let (repo, pr_number) = parse_watch_pr_args(&args)?;
@@ -48,6 +55,7 @@ async fn real_main() -> Result<ExitCode> {
             let (owner, repo_name) = split_repo(&repo)?;
             run_watch(
                 &client,
+                circleci_client.as_ref(),
                 owner,
                 repo_name,
                 WatchTarget::PullRequest(pr_number),
@@ -61,6 +69,7 @@ async fn real_main() -> Result<ExitCode> {
             let (owner, repo_name) = split_repo(&repo)?;
             run_watch(
                 &client,
+                circleci_client.as_ref(),
                 owner,
                 repo_name,
                 WatchTarget::Sha(sha.to_string()),
