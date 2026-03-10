@@ -1,0 +1,32 @@
+{
+  "total_count": 3,
+  "check_runs": [
+    {
+      "id": 1,
+      "name": "build",
+      "status": "completed",
+      "conclusion": "success",
+      "details_url": "https://github.com/octo/repo/actions/runs/123456789/job/1",
+      "started_at": "2026-03-09T00:00:00Z",
+      "completed_at": "2026-03-09T00:05:00Z"
+    },
+    {
+      "id": 2,
+      "name": "test",
+      "status": "completed",
+      "conclusion": "failure",
+      "details_url": "https://github.com/octo/repo/actions/runs/987654321/job/2",
+      "started_at": "2026-03-09T00:00:00Z",
+      "completed_at": "2026-03-09T00:06:00Z"
+    },
+    {
+      "id": 3,
+      "name": "lint",
+      "status": "in_progress",
+      "conclusion": null,
+      "details_url": null,
+      "started_at": "2026-03-09T00:01:00Z",
+      "completed_at": null
+    }
+  ]
+}

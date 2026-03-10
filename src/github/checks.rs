@@ -2,11 +2,11 @@ use chrono::{DateTime, Utc};
 
 use super::model::CheckRun;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Provider {
     Actions,
     CircleCi,
-    Other(String),
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,7 +36,9 @@ pub struct Check {
     pub status: CheckStatus,
     pub conclusion: Option<Conclusion>,
     pub details_url: Option<String>,
+    #[allow(dead_code)]
     pub started_at: Option<DateTime<Utc>>,
+    #[allow(dead_code)]
     pub completed_at: Option<DateTime<Utc>>,
 }
 
@@ -54,6 +56,17 @@ impl Check {
                 | Some(Conclusion::ActionRequired)
         )
     }
+
+    pub fn is_running(&self) -> bool {
+        matches!(self.status, CheckStatus::Queued | CheckStatus::InProgress)
+    }
+
+    pub fn is_success_like(&self) -> bool {
+        matches!(
+            self.conclusion,
+            Some(Conclusion::Success) | Some(Conclusion::Skipped) | Some(Conclusion::Neutral)
+        )
+    }
 }
 
 fn infer_provider(details_url: Option<&str>) -> Provider {
@@ -62,7 +75,7 @@ fn infer_provider(details_url: Option<&str>) -> Provider {
             Provider::Actions
         }
         Some(url) if url.contains("circleci.com") => Provider::CircleCi,
-        _ => Provider::Other(String::new()),
+        _ => Provider::Other,
     }
 }
 
@@ -103,4 +116,41 @@ pub fn normalize_check_runs(runs: &[CheckRun]) -> Vec<Check> {
             }
         })
         .collect()
+}
+
+pub fn extract_actions_run_id(details_url: Option<&str>) -> Option<u64> {
+    let url = details_url?;
+    let marker = "/actions/runs/";
+    let start = url.find(marker)? + marker.len();
+    let digits = url[start..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect::<String>();
+
+    if digits.is_empty() {
+        return None;
+    }
+
+    digits.parse::<u64>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_actions_run_id;
+
+    #[test]
+    fn extracts_actions_run_id_from_url() {
+        let run_id = extract_actions_run_id(Some(
+            "https://github.com/org/repo/actions/runs/123456789/job/987654321",
+        ));
+
+        assert_eq!(run_id, Some(123456789));
+    }
+
+    #[test]
+    fn returns_none_when_url_has_no_run_id() {
+        let run_id = extract_actions_run_id(Some("https://github.com/org/repo/actions"));
+
+        assert_eq!(run_id, None);
+    }
 }

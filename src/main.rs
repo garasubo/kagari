@@ -1,100 +1,78 @@
 mod cli;
 mod config;
+mod engine;
 mod github;
 mod output;
+mod state;
+
+use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use tokio::time::{Duration, sleep};
 
 use cli::{Cli, Command};
-use config::resolve_repository;
-use github::{
-    api::GitHubClient,
-    checks::{Check, CheckStatus, normalize_check_runs},
-};
-
-const WATCH_PR_POLL_INTERVAL_SECS: u64 = 10;
+use config::{resolve_repository, resolve_watch_settings};
+use engine::{WatchTarget, run_watch};
+use github::api::GitHubClient;
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> ExitCode {
+    match real_main().await {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("{err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn real_main() -> Result<ExitCode> {
     let cli = Cli::parse();
+    let watch_settings = resolve_watch_settings(
+        cli.max_reruns_per_check,
+        cli.max_total_reruns,
+        cli.poll,
+        cli.dry_run,
+        cli.config.as_deref(),
+    )?;
+
+    let token =
+        std::env::var("GITHUB_TOKEN").context("GITHUB_TOKEN environment variable not set")?;
+    let client = GitHubClient::new(token)?;
 
     match cli.command {
         Command::WatchPr { args } => {
             let (repo, pr_number) = parse_watch_pr_args(&args)?;
-            run_watch_pr(cli.config.as_deref(), repo, pr_number).await?;
+            let repo = resolve_repository(repo, cli.config.as_deref())?;
+            let (owner, repo_name) = split_repo(&repo)?;
+            run_watch(
+                &client,
+                owner,
+                repo_name,
+                WatchTarget::PullRequest(pr_number),
+                &watch_settings,
+            )
+            .await
         }
         Command::WatchSha { args } => {
             let (repo, sha) = parse_watch_sha_args(&args)?;
-            run_watch_sha(cli.config.as_deref(), repo, sha).await?;
+            let repo = resolve_repository(repo, cli.config.as_deref())?;
+            let (owner, repo_name) = split_repo(&repo)?;
+            run_watch(
+                &client,
+                owner,
+                repo_name,
+                WatchTarget::Sha(sha.to_string()),
+                &watch_settings,
+            )
+            .await
         }
     }
-
-    Ok(())
 }
 
-async fn run_watch_pr(
-    config_path: Option<&str>,
-    cli_repo: Option<&str>,
-    pr_number: u64,
-) -> Result<()> {
-    let repo = resolve_repository(cli_repo, config_path)?;
-    let (owner, repo_name) = repo
-        .split_once('/')
-        .with_context(|| format!("invalid repo format '{}': expected owner/repo", repo))?;
-
-    let token =
-        std::env::var("GITHUB_TOKEN").context("GITHUB_TOKEN environment variable not set")?;
-
-    let client = GitHubClient::new(token)?;
-
-    loop {
-        let pr = client
-            .get_pull_request(owner, repo_name, pr_number)
-            .await
-            .with_context(|| format!("failed to fetch PR #{}", pr_number))?;
-
-        let check_runs_resp = client
-            .get_check_runs(owner, repo_name, &pr.head.sha)
-            .await
-            .with_context(|| format!("failed to fetch check-runs for sha {}", pr.head.sha))?;
-
-        let checks = normalize_check_runs(&check_runs_resp.check_runs);
-        output::print_pr_checks(pr_number, &pr.head.sha, &checks);
-
-        if !has_running_checks(&checks) {
-            break;
-        }
-
-        println!(
-            "Some CI jobs are still running. Waiting {}s before next check...\n",
-            WATCH_PR_POLL_INTERVAL_SECS
-        );
-        sleep(Duration::from_secs(WATCH_PR_POLL_INTERVAL_SECS)).await;
-    }
-
-    Ok(())
-}
-
-async fn run_watch_sha(config_path: Option<&str>, cli_repo: Option<&str>, sha: &str) -> Result<()> {
-    let repo = resolve_repository(cli_repo, config_path)?;
-    let (owner, repo_name) = repo
-        .split_once('/')
-        .with_context(|| format!("invalid repo format '{}': expected owner/repo", repo))?;
-
-    let token =
-        std::env::var("GITHUB_TOKEN").context("GITHUB_TOKEN environment variable not set")?;
-
-    let client = GitHubClient::new(token)?;
-    let check_runs_resp = client
-        .get_check_runs(owner, repo_name, sha)
-        .await
-        .with_context(|| format!("failed to fetch check-runs for sha {}", sha))?;
-
-    let checks = normalize_check_runs(&check_runs_resp.check_runs);
-    output::print_sha_checks(&repo, sha, &checks);
-    Ok(())
+fn split_repo(repo: &str) -> Result<(&str, &str)> {
+    repo.split_once('/')
+        .with_context(|| format!("invalid repo format '{}': expected owner/repo", repo))
 }
 
 fn parse_watch_pr_args(args: &[String]) -> Result<(Option<&str>, u64)> {
@@ -121,10 +99,4 @@ fn parse_watch_sha_args(args: &[String]) -> Result<(Option<&str>, &str)> {
         [repo, sha] => Ok((Some(repo.as_str()), sha.as_str())),
         _ => unreachable!("clap enforces 1..=2 args"),
     }
-}
-
-fn has_running_checks(checks: &[Check]) -> bool {
-    checks
-        .iter()
-        .any(|check| matches!(check.status, CheckStatus::Queued | CheckStatus::InProgress))
 }

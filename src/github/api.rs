@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use reqwest::{Client, Response};
 
-use super::model::{CheckRunsResponse, PullRequest};
+use super::model::{ActionsRunsResponse, CheckRunsResponse, PullRequest};
 
 pub struct GitHubClient {
     client: Client,
@@ -83,5 +83,49 @@ impl GitHubClient {
             .json::<CheckRunsResponse>()
             .await
             .context("failed to deserialize CheckRunsResponse")
+    }
+
+    pub async fn get_actions_runs_by_head_sha(
+        &self,
+        owner: &str,
+        repo: &str,
+        sha: &str,
+    ) -> Result<ActionsRunsResponse> {
+        let url = format!(
+            "{}/repos/{}/{}/actions/runs?head_sha={}&per_page=100",
+            self.base_url, owner, repo, sha
+        );
+        let resp = self
+            .client
+            .get(&url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .send()
+            .await
+            .context("GET actions runs failed")?;
+        Self::check_status(resp)
+            .await?
+            .json::<ActionsRunsResponse>()
+            .await
+            .context("failed to deserialize ActionsRunsResponse")
+    }
+
+    pub async fn rerun_failed_jobs(&self, owner: &str, repo: &str, run_id: u64) -> Result<()> {
+        let url = format!(
+            "{}/repos/{}/{}/actions/runs/{}/rerun-failed-jobs",
+            self.base_url, owner, repo, run_id
+        );
+        let resp = self
+            .client
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .send()
+            .await
+            .context("POST rerun failed jobs failed")?;
+        Self::check_status(resp).await?;
+        Ok(())
     }
 }

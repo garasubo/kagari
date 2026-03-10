@@ -1,223 +1,122 @@
-use crate::github::checks::{Check, CheckStatus, Conclusion};
+use std::{collections::BTreeSet, time::Duration};
 
-pub fn print_pr_checks(pr_number: u64, sha: &str, checks: &[Check]) {
-    print!("{}", format_pr_checks(pr_number, sha, checks));
+use crate::github::checks::Check;
+
+pub fn print_watch_snapshot(target: &str, sha: &str, checks: &[Check], poll: Duration) {
+    let completed = checks.iter().filter(|check| check.is_completed()).count();
+    let running = checks.iter().filter(|check| check.is_running()).count();
+    let failures = checks.iter().filter(|check| check.is_failure()).count();
+    let short_sha = short_sha(sha);
+
+    println!(
+        "{target} sha={short_sha} completed={completed}/{} running={running} failures={failures} next_poll={}s",
+        checks.len(),
+        poll.as_secs()
+    );
 }
 
-pub fn print_sha_checks(repo: &str, sha: &str, checks: &[Check]) {
-    print!("{}", format_sha_checks(repo, sha, checks));
+pub fn print_sha_change(target: &str, sha: &str) {
+    println!("{target} now watching sha={}", short_sha(sha));
 }
 
-fn format_pr_checks(pr_number: u64, sha: &str, checks: &[Check]) -> String {
-    let short_sha = &sha[..sha.len().min(7)];
-    let mut out = String::new();
-    out.push_str(&format!("PR #{} (sha: {})\n\n", pr_number, short_sha));
-    append_checks_block(&mut out, checks);
-    out
+pub fn print_rerun_started(run_id: u64, check_name: &str) {
+    println!("RERUN actions run_id={run_id} check=\"{check_name}\"");
 }
 
-fn format_sha_checks(repo: &str, sha: &str, checks: &[Check]) -> String {
-    let short_sha = &sha[..sha.len().min(7)];
-    let mut out = String::new();
-    out.push_str(&format!("{} (sha: {})\n\n", repo, short_sha));
-    append_checks_block(&mut out, checks);
-    out
+pub fn print_rerun_planned(run_id: u64, check_name: &str) {
+    println!("DRY-RUN actions run_id={run_id} check=\"{check_name}\"");
 }
 
-fn append_checks_block(out: &mut String, checks: &[Check]) {
-    if checks.is_empty() {
-        out.push_str("  (no checks found)\n");
-        return;
+pub fn print_green(target: &str, sha: &str) {
+    println!("{target} sha={} CI GREEN", short_sha(sha));
+}
+
+pub fn print_successful_links(urls: &[String]) {
+    print_link_section("successful CI links", urls);
+}
+
+pub fn print_give_up(
+    target: &str,
+    sha: &str,
+    failures: &[String],
+    failure_urls: &[String],
+    reason: &str,
+) {
+    println!("{target} sha={} GIVE UP: {reason}", short_sha(sha));
+    if !failures.is_empty() {
+        println!("failed checks: {}", failures.join(", "));
+    }
+    print_link_section("failed CI links", failure_urls);
+}
+
+fn print_link_section(label: &str, urls: &[String]) {
+    for line in format_link_section(label, urls) {
+        println!("{line}");
+    }
+}
+
+fn format_link_section(label: &str, urls: &[String]) -> Vec<String> {
+    let unique_urls = dedupe_urls(urls);
+    if unique_urls.is_empty() {
+        return Vec::new();
     }
 
-    for check in checks {
-        let icon = status_icon(check);
-        let conclusion_str = conclusion_display(check.conclusion.as_ref());
-        let status_str = status_display(&check.status);
-        out.push_str(&format!(
-            "  {} {:<45} {:<14} ({})",
-            icon, check.name, conclusion_str, status_str
-        ));
-        out.push('\n');
-    }
+    let mut lines = Vec::with_capacity(unique_urls.len() + 1);
+    lines.push(format!("{label}:"));
+    lines.extend(unique_urls);
+    lines
+}
 
-    let total = checks.len();
-    let completed = checks.iter().filter(|c| c.is_completed()).count();
-    let in_progress = checks
+fn dedupe_urls(urls: &[String]) -> Vec<String> {
+    let unique = urls
         .iter()
-        .filter(|c| matches!(c.status, CheckStatus::InProgress))
-        .count();
-    let queued = checks
-        .iter()
-        .filter(|c| matches!(c.status, CheckStatus::Queued))
-        .count();
-    let failures = checks.iter().filter(|c| c.is_failure()).count();
-
-    out.push('\n');
-    out.push_str(&format!(
-        "{} total, {} completed, {} in_progress, {} queued, {} failure\n",
-        total, completed, in_progress, queued, failures
-    ));
-
-    let successful_links: Vec<(&str, &str)> = checks
-        .iter()
-        .filter_map(
-            |check| match (&check.conclusion, check.details_url.as_deref()) {
-                (Some(Conclusion::Success), Some(url)) => Some((check.name.as_str(), url)),
-                _ => None,
-            },
-        )
-        .collect();
-
-    if !successful_links.is_empty() {
-        out.push('\n');
-        out.push_str("Successful CI links:\n");
-        for (name, url) in successful_links {
-            out.push_str(&format!("  - {}: {}\n", name, url));
-        }
-    }
+        .filter(|url| !url.is_empty())
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    unique.into_iter().collect()
 }
 
-fn status_icon(check: &Check) -> char {
-    match &check.conclusion {
-        Some(Conclusion::Success) => '✓',
-        Some(Conclusion::Skipped) | Some(Conclusion::Neutral) => '-',
-        Some(Conclusion::Failure)
-        | Some(Conclusion::TimedOut)
-        | Some(Conclusion::Cancelled)
-        | Some(Conclusion::ActionRequired) => '✗',
-        None => match check.status {
-            CheckStatus::InProgress => '●',
-            CheckStatus::Queued => '○',
-            _ => '?',
-        },
-        _ => '?',
-    }
-}
-
-fn conclusion_display(conclusion: Option<&Conclusion>) -> &'static str {
-    match conclusion {
-        Some(Conclusion::Success) => "success",
-        Some(Conclusion::Failure) => "failure",
-        Some(Conclusion::Cancelled) => "cancelled",
-        Some(Conclusion::Skipped) => "skipped",
-        Some(Conclusion::Neutral) => "neutral",
-        Some(Conclusion::TimedOut) => "timed_out",
-        Some(Conclusion::ActionRequired) => "action_required",
-        Some(Conclusion::Unknown(_)) => "?",
-        None => "-",
-    }
-}
-
-fn status_display(status: &CheckStatus) -> &'static str {
-    match status {
-        CheckStatus::Queued => "queued",
-        CheckStatus::InProgress => "in_progress",
-        CheckStatus::Completed => "completed",
-        CheckStatus::Unknown(_) => "?",
-    }
+fn short_sha(sha: &str) -> &str {
+    &sha[..sha.len().min(7)]
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use super::{format_link_section, short_sha};
 
-    use super::format_pr_checks;
-    use crate::github::checks::{Check, CheckStatus, Conclusion, Provider};
-
-    fn sample_check(
-        name: &str,
-        status: CheckStatus,
-        conclusion: Option<Conclusion>,
-        details_url: Option<&str>,
-    ) -> Check {
-        Check {
-            provider: Provider::Actions,
-            name: name.to_string(),
-            status,
-            conclusion,
-            details_url: details_url.map(ToString::to_string),
-            started_at: Some(Utc::now()),
-            completed_at: Some(Utc::now()),
-        }
+    #[test]
+    fn shortens_long_sha() {
+        assert_eq!(short_sha("0123456789abcdef"), "0123456");
     }
 
     #[test]
-    fn includes_successful_ci_links_when_success_checks_have_urls() {
-        let checks = vec![
-            sample_check(
-                "test",
-                CheckStatus::Completed,
-                Some(Conclusion::Success),
-                Some("https://ci.example/test"),
-            ),
-            sample_check(
-                "lint",
-                CheckStatus::Completed,
-                Some(Conclusion::Failure),
-                Some("https://ci.example/lint"),
-            ),
-        ];
-
-        let output = format_pr_checks(42, "0123456789abcdef", &checks);
-
-        assert!(output.contains("Successful CI links:\n"));
-        assert!(output.contains("  - test: https://ci.example/test\n"));
-        assert!(!output.contains("  - lint: https://ci.example/lint\n"));
+    fn leaves_short_sha_unchanged() {
+        assert_eq!(short_sha("abc"), "abc");
     }
 
     #[test]
-    fn omits_successful_ci_links_when_success_check_has_no_url() {
-        let checks = vec![sample_check(
-            "test",
-            CheckStatus::Completed,
-            Some(Conclusion::Success),
-            None,
-        )];
-
-        let output = format_pr_checks(42, "0123456789abcdef", &checks);
-
-        assert!(!output.contains("Successful CI links:\n"));
+    fn omits_link_section_when_urls_are_empty() {
+        assert!(format_link_section("successful CI links", &[]).is_empty());
     }
 
     #[test]
-    fn omits_successful_ci_links_when_no_success_checks() {
-        let checks = vec![
-            sample_check(
-                "test",
-                CheckStatus::Completed,
-                Some(Conclusion::Failure),
-                Some("https://ci.example/test"),
-            ),
-            sample_check("build", CheckStatus::InProgress, None, None),
-        ];
+    fn formats_links_in_stable_deduped_order() {
+        let lines = format_link_section(
+            "failed CI links",
+            &[
+                "https://example.com/b".to_string(),
+                "https://example.com/a".to_string(),
+                "https://example.com/b".to_string(),
+            ],
+        );
 
-        let output = format_pr_checks(42, "0123456789abcdef", &checks);
-
-        assert!(!output.contains("Successful CI links:\n"));
-    }
-
-    #[test]
-    fn keeps_summary_counts_unchanged() {
-        let checks = vec![
-            sample_check(
-                "test",
-                CheckStatus::Completed,
-                Some(Conclusion::Success),
-                Some("https://ci.example/test"),
-            ),
-            sample_check("build", CheckStatus::InProgress, None, None),
-            sample_check("lint", CheckStatus::Queued, None, None),
-            sample_check(
-                "e2e",
-                CheckStatus::Completed,
-                Some(Conclusion::Failure),
-                Some("https://ci.example/e2e"),
-            ),
-        ];
-
-        let output = format_pr_checks(42, "0123456789abcdef", &checks);
-
-        assert!(output.contains("4 total, 2 completed, 1 in_progress, 1 queued, 1 failure\n"));
+        assert_eq!(
+            lines,
+            vec![
+                "failed CI links:".to_string(),
+                "https://example.com/a".to_string(),
+                "https://example.com/b".to_string(),
+            ]
+        );
     }
 }

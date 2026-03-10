@@ -7,6 +7,22 @@ pub struct Cli {
     #[arg(long)]
     pub config: Option<String>,
 
+    /// Maximum reruns allowed per failed check name within a single SHA
+    #[arg(long)]
+    pub max_reruns_per_check: Option<usize>,
+
+    /// Maximum total reruns allowed within a single SHA
+    #[arg(long)]
+    pub max_total_reruns: Option<usize>,
+
+    /// Poll interval in seconds while waiting for checks to settle
+    #[arg(long)]
+    pub poll: Option<u64>,
+
+    /// Print rerun actions without calling the rerun API
+    #[arg(long)]
+    pub dry_run: bool,
+
     #[command(subcommand)]
     pub command: Command,
 }

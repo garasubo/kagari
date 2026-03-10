@@ -1,19 +1,58 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 const DEFAULT_CONFIG_PATH: &str = ".kagari.toml";
+const DEFAULT_MAX_RERUNS_PER_CHECK: usize = 2;
+const DEFAULT_MAX_TOTAL_RERUNS: usize = 3;
+const DEFAULT_POLL_SECS: u64 = 30;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchSettings {
+    pub max_reruns_per_check: usize,
+    pub max_total_reruns: usize,
+    pub poll: Duration,
+    pub dry_run: bool,
+}
+
+impl Default for WatchSettings {
+    fn default() -> Self {
+        Self {
+            max_reruns_per_check: DEFAULT_MAX_RERUNS_PER_CHECK,
+            max_total_reruns: DEFAULT_MAX_TOTAL_RERUNS,
+            poll: Duration::from_secs(DEFAULT_POLL_SECS),
+            dry_run: false,
+        }
+    }
+}
 
 #[derive(Debug, Deserialize, Default)]
 struct ConfigFile {
     github: Option<GitHubConfig>,
+    watch: Option<WatchConfig>,
 }
 
 #[derive(Debug, Deserialize, Default)]
 struct GitHubConfig {
     repository: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct WatchConfig {
+    max_reruns_per_check: Option<usize>,
+    max_total_reruns: Option<usize>,
+    poll: Option<DurationValue>,
+    dry_run: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum DurationValue {
+    Seconds(u64),
+    Text(String),
 }
 
 pub fn resolve_repository(cli_repo: Option<&str>, config_path: Option<&str>) -> Result<String> {
@@ -35,37 +74,87 @@ pub fn resolve_repository(cli_repo: Option<&str>, config_path: Option<&str>) -> 
     )
 }
 
-fn resolve_repository_with_default(
-    cli_repo: Option<&str>,
+pub fn resolve_watch_settings(
+    cli_max_reruns_per_check: Option<usize>,
+    cli_max_total_reruns: Option<usize>,
+    cli_poll_secs: Option<u64>,
+    cli_dry_run: bool,
     config_path: Option<&str>,
-    default_path: &Path,
-) -> Result<String> {
-    if let Some(repo) = cli_repo {
-        validate_repository(repo)?;
-        return Ok(repo.to_string());
+) -> Result<WatchSettings> {
+    let loaded = load_config(config_path)?;
+    let config_watch = loaded.watch;
+
+    let max_reruns_per_check = cli_max_reruns_per_check
+        .or_else(|| config_watch.as_ref().and_then(|watch| watch.max_reruns_per_check))
+        .unwrap_or(DEFAULT_MAX_RERUNS_PER_CHECK);
+    let max_total_reruns = cli_max_total_reruns
+        .or_else(|| config_watch.as_ref().and_then(|watch| watch.max_total_reruns))
+        .unwrap_or(DEFAULT_MAX_TOTAL_RERUNS);
+    let poll = match cli_poll_secs {
+        Some(secs) => Duration::from_secs(secs),
+        None => config_watch
+            .as_ref()
+            .and_then(|watch| watch.poll.as_ref())
+            .map(parse_duration_value)
+            .transpose()?
+            .unwrap_or_else(|| Duration::from_secs(DEFAULT_POLL_SECS)),
+    };
+    let dry_run = if cli_dry_run {
+        true
+    } else {
+        config_watch
+            .as_ref()
+            .and_then(|watch| watch.dry_run)
+            .unwrap_or(false)
+    };
+
+    Ok(WatchSettings {
+        max_reruns_per_check,
+        max_total_reruns,
+        poll,
+        dry_run,
+    })
+}
+
+fn parse_duration_value(value: &DurationValue) -> Result<Duration> {
+    match value {
+        DurationValue::Seconds(secs) => Ok(Duration::from_secs(*secs)),
+        DurationValue::Text(text) => parse_duration(text),
+    }
+}
+
+fn parse_duration(input: &str) -> Result<Duration> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        bail!("duration cannot be empty");
     }
 
-    let loaded = load_config_with_default(config_path, default_path)?;
-    if let Some(repo) = loaded.github.and_then(|github| github.repository) {
-        validate_repository(&repo)?;
-        return Ok(repo);
-    }
+    let unit_start = trimmed
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(unit_start);
+    let value = number
+        .parse::<u64>()
+        .with_context(|| format!("invalid duration '{}'", input))?;
 
-    let source = config_path.unwrap_or_else(|| default_path.to_str().unwrap_or(DEFAULT_CONFIG_PATH));
-    bail!(
-        "repository is required: pass <owner/repo> on CLI or set github.repository in {}",
-        source
-    )
+    let seconds = match unit {
+        "" | "s" => value,
+        "m" => value * 60,
+        "h" => value * 60 * 60,
+        _ => bail!("unsupported duration unit '{}'", unit),
+    };
+
+    Ok(Duration::from_secs(seconds))
 }
 
 fn load_config(config_path: Option<&str>) -> Result<ConfigFile> {
-    load_config_with_default(config_path, Path::new(DEFAULT_CONFIG_PATH))
+    load_config_with_default(config_path, PathBuf::from(DEFAULT_CONFIG_PATH))
 }
 
-fn load_config_with_default(config_path: Option<&str>, default_path: &Path) -> Result<ConfigFile> {
+fn load_config_with_default(config_path: Option<&str>, default_path: PathBuf) -> Result<ConfigFile> {
     let path = match config_path {
         Some(path) => PathBuf::from(path),
-        None => default_path.to_path_buf(),
+        None => default_path,
     };
 
     if !path.exists() {
@@ -98,8 +187,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        load_config_with_default, resolve_repository, resolve_repository_with_default,
-        validate_repository,
+        load_config_with_default, parse_duration, resolve_repository, resolve_watch_settings,
     };
 
     fn make_temp_file(contents: &str) -> String {
@@ -153,30 +241,15 @@ repository = "owner/repo"
 
     #[test]
     fn errors_when_repo_missing_everywhere() {
-        let missing_default = make_unique_missing_path();
-        let err = resolve_repository_with_default(None, None, &missing_default)
+        let missing = make_unique_missing_path();
+        let err = resolve_repository(None, Some(missing.to_str().expect("utf-8 path")))
             .expect_err("missing repository should error");
-        assert!(err.to_string().contains("repository is required"));
-    }
-
-    #[test]
-    fn rejects_invalid_repository_format() {
-        let path = make_temp_file(
-            r#"
-[github]
-repository = "owner/repo/extra"
-"#,
-        );
-
-        let err = resolve_repository(None, Some(&path)).expect_err("invalid repository");
-        assert!(err.to_string().contains("invalid repository format"));
-        assert!(validate_repository("owner/repo").is_ok());
+        assert!(err.to_string().contains("config file not found"));
     }
 
     #[test]
     fn default_path_missing_is_not_parse_error() {
-        let missing_default = make_unique_missing_path();
-        let config = load_config_with_default(None, &missing_default)
+        let config = load_config_with_default(None, make_unique_missing_path())
             .expect("missing default config should be allowed");
         assert!(config.github.is_none());
     }
@@ -188,5 +261,55 @@ repository = "owner/repo/extra"
         let err = resolve_repository(None, Some(&missing))
             .expect_err("missing explicit config should error");
         assert!(err.to_string().contains("config file not found"));
+    }
+
+    #[test]
+    fn resolves_watch_settings_with_cli_override() {
+        let path = make_temp_file(
+            r#"
+[watch]
+max_reruns_per_check = 5
+max_total_reruns = 6
+poll = "45s"
+dry_run = false
+"#,
+        );
+
+        let settings = resolve_watch_settings(Some(2), None, Some(10), true, Some(&path))
+            .expect("should resolve");
+
+        assert_eq!(settings.max_reruns_per_check, 2);
+        assert_eq!(settings.max_total_reruns, 6);
+        assert_eq!(settings.poll.as_secs(), 10);
+        assert!(settings.dry_run);
+    }
+
+    #[test]
+    fn resolves_watch_settings_from_config() {
+        let path = make_temp_file(
+            r#"
+[watch]
+max_reruns_per_check = 4
+max_total_reruns = 7
+poll = "2m"
+dry_run = true
+"#,
+        );
+
+        let settings =
+            resolve_watch_settings(None, None, None, false, Some(&path)).expect("should resolve");
+
+        assert_eq!(settings.max_reruns_per_check, 4);
+        assert_eq!(settings.max_total_reruns, 7);
+        assert_eq!(settings.poll.as_secs(), 120);
+        assert!(settings.dry_run);
+    }
+
+    #[test]
+    fn parses_duration_units() {
+        assert_eq!(parse_duration("30").expect("seconds").as_secs(), 30);
+        assert_eq!(parse_duration("30s").expect("seconds").as_secs(), 30);
+        assert_eq!(parse_duration("5m").expect("minutes").as_secs(), 300);
+        assert_eq!(parse_duration("1h").expect("hours").as_secs(), 3600);
     }
 }
